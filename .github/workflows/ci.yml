@@ -25,7 +25,7 @@ jobs:
       # The comment after each SHA records which release it is, for humans and Dependabot.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Installs uv and caches downloaded packages between runs, keyed on uv.lock.
-      - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
       # --locked fails if uv.lock is out of date, so CI installs exactly what you tested.
