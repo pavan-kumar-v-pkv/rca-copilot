@@ -1,0 +1,41 @@
+# CI: runs the same checks as `make check` on every push to main and on every pull request.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# Least privilege: this workflow only reads the code, it never writes to the repo.
+permissions:
+  contents: read
+
+# If you push again before a run finishes, cancel the older run for that branch.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    # A hung job should fail fast instead of burning free CI minutes.
+    timeout-minutes: 10
+    steps:
+      # Actions are pinned to a full commit SHA (a tag can be moved; a SHA cannot).
+      # The comment after each SHA records which release it is, for humans and Dependabot.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Installs uv and caches downloaded packages between runs, keyed on uv.lock.
+      - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+        with:
+          enable-cache: true
+      # --locked fails if uv.lock is out of date, so CI installs exactly what you tested.
+      # uv reads .python-version and installs Python 3.12 itself.
+      - name: Install dependencies
+        run: uv sync --locked
+      # Separate steps, so the GitHub UI shows which check failed.
+      - name: Lint
+        run: make lint
+      - name: Type check
+        run: make typecheck
+      - name: Unit tests
+        run: make test

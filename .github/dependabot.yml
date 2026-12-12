@@ -1,0 +1,17 @@
+# Dependabot opens PRs to update dependencies, so pinned versions don't go stale.
+version: 2
+updates:
+  # Python packages in pyproject.toml / uv.lock.
+  - package-ecosystem: "uv"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    # Group minor and patch bumps into one PR a week instead of many small ones.
+    groups:
+      python-minor:
+        update-types: ["minor", "patch"]
+  # The SHA-pinned actions in .github/workflows/.
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
