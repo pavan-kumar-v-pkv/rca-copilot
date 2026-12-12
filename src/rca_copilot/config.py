@@ -26,7 +26,7 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     llm_primary: LLMProvider = "ollama"
-    llm_fallback: LLMProvider = "anthropic"
+    llm_fallback: LLMProvider | None = "anthropic"
 
     ollama_base_url: str = "http://localhost:11434"
     ollama_model: str | None = None

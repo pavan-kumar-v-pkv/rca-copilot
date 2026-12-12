@@ -1,4 +1,4 @@
-#Secrets policy
+# Secrets policy
 1. Secrets come only from environment variables or `.env`, loaded through `rca_copilot.config.Settings`.
 2. Never in code, notebooks, prompts, test fixtures or commit messages. gitleaks blocks commits that contain them.
 3. Every secret field is `SecretStr`, so it never prints.
