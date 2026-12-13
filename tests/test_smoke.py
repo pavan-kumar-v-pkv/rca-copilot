@@ -11,6 +11,7 @@ SUBPACKAGES = [
     "guard",
     "api",
     "evals",
+    "faults",
 ]
 
 

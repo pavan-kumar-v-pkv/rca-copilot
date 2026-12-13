@@ -5,6 +5,7 @@ Every value is read from an environment variable or from the git-ignored
 `.env` file, never hard-coded. See docs/secrets.md for the rules.
 """
 
+from pathlib import Path
 from typing import Literal
 
 from pydantic import SecretStr
@@ -37,6 +38,10 @@ class Settings(BaseSettings):
 
     postgres_dsn: str = "postgresql://rca:rca@localhost:5432/rca"
     prometheus_url: str = "http://localhost:9090"
+
+    # Where the OpenTelemetry Demo is cloned. Relative paths are resolved from the
+    # directory you run commands in, which is normally this repo's root
+    otel_demo_dir: Path = Path("../opentelemetry-demo")
 
     llm_monthly_budget_usd: float = 20.0
 
