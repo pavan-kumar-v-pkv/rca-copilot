@@ -8,6 +8,7 @@ authors = [
 ]
 requires-python = ">=3.12"
 dependencies = [
+    "httpx>=0.29.0",
     "pydantic-settings>=2.16.4",
 ]
 
@@ -36,8 +37,10 @@ select = ["E", "W", "F", "I", "B", "UP", "SIM", "RUF"]
 [tool.mypy]
 python_version = "3.12"
 mypy_path = "src"
-packages = ["rca_copilot"]
+files = ["src", "scripts", "tests"]
 strict = true
+warn_unreachable = true
+plugins = ["pydantic.mypy"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
