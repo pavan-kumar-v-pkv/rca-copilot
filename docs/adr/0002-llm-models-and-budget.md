@@ -20,9 +20,9 @@ Always set think=false and a num_predict cap for structured triage.
 ## Decision
 - Primary (local): qwen3.5:2b via Ollama, for development and the triage step.
 - Re-test qwen3.5:4b on the Phase 5 golden set; switch if it is clearly more accurate.
-- Fallback (hosted): ____ (recommended: Anthropic), used when the local model fails,
+- Fallback (hosted): OpenAI or Anthropic (recommended: Anthropic), used when the local model fails,
   times out or returns invalid output, and as the "strong model" scorecard row.
-- Budget: hosted spend capped at $____/month (recommended: 20), enforced by
+- Budget: hosted spend capped at $5/month (recommended: 20), enforced by
   LLM_MONTHLY_BUDGET_USD in the gateway (Phase 6).
 
 ## Consequences
