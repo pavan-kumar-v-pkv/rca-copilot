@@ -24,11 +24,14 @@ test: ## Unit tests
 
 check: lint typecheck test ## Everything CI will run
 
-up: ## Start the local stack (arrives in Phase 1)
-	@echo "Nothing to start yet: env/compose.yaml arrives in Phase 1"
+up: ## Free RAM, start OrbStack and the OTel Demo, wait until healthy
+	scripts/demo.sh up
 
-down: ## Stop the local stack
-	@echo "Nothing to stop yet"
+down: ## Stop the demo and quit OrbStack to free memory
+	scripts/demo.sh down
+
+status: ## What's running, top memory users, free RAM
+	scripts/demo.sh status
 
 eval: ## Run the eval harness (arrives in Phase 5)
 	@echo "Eval harness arrives in Phase 5"
