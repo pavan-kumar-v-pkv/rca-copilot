@@ -61,7 +61,8 @@ def test_bad_names_raise_and_leave_file_untouched(flag_file: Path, flag: str, va
 
     with pytest.raises(FlagError):
         set_flag(flag_file, flag, variant)
-        assert flag_file.read_text() == before
+
+    assert flag_file.read_text() == before
 
 
 def test_reset_all_turns_everything_off(flag_file: Path) -> None:

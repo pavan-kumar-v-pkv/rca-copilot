@@ -32,7 +32,7 @@ src = ["src", "tests"]
 
 [tool.ruff.lint]
 # E/W style, F real errors, I import order, B likely bugs, UP modern syntax, SIM simplifications, RUF ruff extras
-select = ["E", "W", "F", "I", "B", "UP", "SIM", "RUF"]
+select = ["E", "W", "F", "I", "B", "UP", "SIM", "RUF", "PT"]
 
 [tool.mypy]
 python_version = "3.12"

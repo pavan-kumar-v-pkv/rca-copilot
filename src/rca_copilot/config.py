@@ -43,6 +43,11 @@ class Settings(BaseSettings):
     # directory you run commands in, which is normally this repo's root
     otel_demo_dir: Path = Path("../opentelemetry-demo")
 
+    # The demo release whose images we run (DEMO_VERSION in the demo's .env.override).
+    # Stored on every incident label so results can be traced back to exact images.
+    otel_demo_version: str = "3.2.0"
+    # Where ground-truth labels for injected faults are appended, one JSON per line
+    labels_path: Path = Path("data/incidents/labels.jsonl")
     llm_monthly_budget_usd: float = 20.0
 
 

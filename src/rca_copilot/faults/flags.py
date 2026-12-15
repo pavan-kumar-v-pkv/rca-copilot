@@ -63,7 +63,7 @@ def set_flag(path: Path, flag: str, variant: str) -> str:
     data = load_flags(path)
     flags = data["flags"]
 
-    # Validate both names first, so a type never leaves a half-changed file.
+    # Validate both names first, so a typo never leaves a half-changed file.
     if flag not in flags:
         raise FlagError(f"unknown flag {flag!r}; run the `list` command to see them")
     variants = flags[flag]["variants"]
