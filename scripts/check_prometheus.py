@@ -22,9 +22,9 @@ def main() -> None:
     start = end - timedelta(minutes=10)
 
     # QUERIES is a dict = a short name we chose, value = the PromQL text.
-    # e.g. {"request_rate": "sum by (service_name) (rate(...[1m]))", "error_rate": ...}
+    # e.g. {"request_rate": "sum by (service_name) (rate(...[3m]))", "error_rate": ...}
     for name, promql in QUERIES.items():
-        # query_range returns a list of Secries, one per service, e.g.
+        # query_range returns a list of Series, one per service, e.g.
         # [Series(labels={"service_name": "cart"}, values=[(1797..., 2.1) ...]), ...]
         series_list = query_range(url, promql, start, end)
         # count the data points across all series, to see if values exist, not just names.

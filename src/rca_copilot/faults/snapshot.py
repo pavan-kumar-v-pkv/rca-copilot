@@ -18,27 +18,40 @@ import httpx
 from pydantic import BaseModel
 
 from rca_copilot.config import get_settings
-from rca_copilot.faults.health import CALM_THRESHOLD
+from rca_copilot.faults.health import (
+    CALM_THRESHOLD,
+    ERROR_RATE_QUERY,
+    RATE_WINDOW,
+    SAMPLE_INTERVAL_S,
+)
 from rca_copilot.faults.runner import IncidentLabel
 
 # RED metrics per service, from the span-derived counters we explored in Prometheus.
-# [1m] windows (not 2m) so the curves react faster around the fault's start and end.
+# Same RATE_WINDOW as health.py, so "calm" and the snapshots measure errors the same way.
+#
+# QUERIES is a dict: key = a short name we choose, value = the PromQL text to run.
+#   {"request_rate": "sum by (service_name) (rate(...[3m]))", "error_rate": "...", ...}
+# The keys become the keys of MetricsSnapshot.series, and peak_errors() reads
+# series["error_rate"], so keep these exact names (a test checks them).
 QUERIES = {
-    "request_rate": "sum by (service_name) (rate(traces_span_metrics_calls_total[1m]))",
-    "error_state": (
-        "sum by (service_name) "
-        '(rate(traces_span_metrics_calls_total{status_code="STATUS_CODE_ERROR"}[1m]))'
+    # requests per second, per service
+    "request_rate": (
+        "sum by (service_name) (rate(traces_span_metrics_calls_total[" + RATE_WINDOW + "]))"
     ),
+    # failed requests per second, per service (spans whose status is ERROR)
+    "error_rate": ERROR_RATE_QUERY,
+    # 95th-percentile latency in milliseconds, per service, from the duration histogram
     "latency_p95_ms": (
         "histogram_quantile(0.95, "
         "sum by (service_name, le) "
-        "(rate(traces_span_metrics_duration_milliseconds_bucket[1m])))"
+        "(rate(traces_span_metrics_duration_milliseconds_bucket[" + RATE_WINDOW + "])))"
     ),
 }
 # Keep some normal time before the fault (the baseline) and after it (the recovery).
 BEFORE = timedelta(minutes=10)
 AFTER = timedelta(minutes=5)
-STEP_S = 15  # one data point every 15 seconds
+# One point per sample interval (60 s). A smaller step would only repeat the same value.
+STEP_S = SAMPLE_INTERVAL_S
 
 
 class Series(BaseModel):

@@ -4,7 +4,7 @@ import re
 from datetime import UTC, datetime
 from pathlib import Path
 
-from rca_copilot.faults.health import ERROR_RATE_QUERY
+from rca_copilot.faults.health import ERROR_RATE_QUERY, SAMPLE_INTERVAL_S
 from rca_copilot.faults.runner import FaultType, IncidentLabel
 from rca_copilot.faults.snapshot import (
     QUERIES,
@@ -78,3 +78,27 @@ def test_query_windows_use_valid_promql_units() -> None:
     assert windows  # make sure we actually found some
     for window in windows:
         assert re.fullmatch(r"\d+(ms|s|m|h|d|w|y)", window), f"bad window [{window}]"
+
+
+def test_query_names_match_what_the_code_reads() -> None:
+    """peak_errors() reads series["error_rate"]; a renamed key would crash it later."""
+    assert set(QUERIES) == {"request_rate", "error_rate", "latency_p95_ms"}
+
+
+# Seconds in one PromQL unit, e.g. "3m" -> 3 * SECONDS_PER_UNIT["m"] = 180 seconds.
+SECONDS_PER_UNIT = {"s": 1, "m": 60, "h": 3600}
+
+
+def test_rate_windows_hold_at_least_two_samples() -> None:
+    """rate() returns nothing unless its window spans 2+ samples (60 s apart).
+
+    A [1m] window left every snapshot empty; require at least 3 sample intervals.
+    """
+    queries = [*QUERIES.values(), ERROR_RATE_QUERY]
+    # re.findall returns a list of (number, unit) pairs, e.g. [("3", "m"), ("3", "m")]
+    windows = [w for q in queries for w in re.findall(r"\[(\d+)(s|m|h)\]", q)]
+
+    assert windows  # make sure we actually found some
+    for number, unit in windows:
+        seconds = int(number) * SECONDS_PER_UNIT[unit]
+        assert seconds >= 3 * SAMPLE_INTERVAL_S, f"[{number}{unit}] is too short"

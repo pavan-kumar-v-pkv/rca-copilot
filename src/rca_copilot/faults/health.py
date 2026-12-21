@@ -10,11 +10,19 @@ from typing import Any
 
 import httpx
 
-# Errors per second for each service, averaged over the last 2 minutes.
-# The metric comes from the collector turning every span into a conter.
+# Prometheus receives a new value of each span metric only once every 60 seconds:
+# the collector's span_metrics connector flushes every 60 s by default
+# (Prometheus's scrape_internal in the demo is 60 s too, to match)
+SAMPLE_INTERVAL_S = 60
+# rate() needs at least 2 values inside its [window], or it returns no result at all.
+# A [1m] window usually holds only 1 value (that is why our snapshots came back empty).
+# [3m] = 3 sample intervals, so it always holds 2-3 values, even if a flush is late.
+RATE_WINDOW = "3m"
+# Errors per second for each service, averaged over the last RATE_WINDOW.
+# The metric comes from the collector turning every span into a counter.
 ERROR_RATE_QUERY = (
     "sum by (service_name) "
-    '(rate(traces_span_metrics_calls_total{status_code="STATUS_CODE_ERROR"}[2m]))'
+    '(rate(traces_span_metrics_calls_total{status_code="STATUS_CODE_ERROR"}[' + RATE_WINDOW + "]))"
 )
 # the load generator reports some errors even when nothing is injected (baseline was ~0.08/s),
 # so it is background noise, not a sign of a fault.
