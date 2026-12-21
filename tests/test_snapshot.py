@@ -107,7 +107,7 @@ def test_query_names_match_what_the_code_reads() -> None:
         "error_rate",
         "latency_p95_ms",
         "memory_mb",
-        "cpu_utilization",
+        "cpu_cores",
     }
 
 

@@ -55,10 +55,14 @@ QUERIES = {
         "sum by (service_name) (label_replace(container_memory_usage_total_bytes, "
         '"service_name", "$1", "container_name", "(.*)")) / 1048576'
     ),
-    # CPU use per container, as Docker reports it (a level too, so no rate()).
-    "cpu_utilization": (
-        "sum by (service_name) (label_replace(container_cpu_utilization_ratio, "
-        '"service_name", "$1", "container_name", "(.*)"))'
+    # CPU cores in use per container (1.0 = one full core). We take the rate of the CPU-time
+    # counter (nanoseconds) and divide by 1e9 (ns per second): CPU-seconds per second.
+    # Not container_cpu_utilization_ratio: on OrbStack it behaved like an average since
+    # the container started, so it rose slowly and stayed high after the fault ended.
+    "cpu_cores": (
+        "sum by (service_name) (label_replace(rate(container_cpu_usage_nanoseconds_total["
+        + RATE_WINDOW
+        + ']), "service_name", "$1", "container_name", "(.*)")) / 1e9'
     ),
 }
 # Which saved query shows each kind of fault. A dict: key = FaultType, value = a QUERIES key.
@@ -67,7 +71,7 @@ SIGNAL_FOR_FAULT = {
     FaultType.SERVICE_ERROR: "error_rate",
     FaultType.DEPENDENCY_DOWN: "error_rate",
     FaultType.MEMORY_LEAK: "memory_mb",
-    FaultType.CPU_SATURATION: "cpu_utilization",
+    FaultType.CPU_SATURATION: "cpu_cores",
 }
 # Errors are ~0 when calm, so a fixed threshold (CALM_THRESHOLD) works for them. Memory and
 # CPU are never 0, so they count as visible when the peak during the fault is at least
