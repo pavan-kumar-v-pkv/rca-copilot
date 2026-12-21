@@ -1,10 +1,13 @@
 """Tests for incident metric snapshots, using a canned Prometheus response."""
 
+import re
 from datetime import UTC, datetime
 from pathlib import Path
 
+from rca_copilot.faults.health import ERROR_RATE_QUERY
 from rca_copilot.faults.runner import FaultType, IncidentLabel
 from rca_copilot.faults.snapshot import (
+    QUERIES,
     MetricsSnapshot,
     load_labels,
     parse_matrix,
@@ -62,3 +65,16 @@ def test_load_labels_reads_jsonl(tmp_path: Path) -> None:
     path.write_text(label.model_dump_json() + "\n")
 
     assert load_labels(path) == [label]
+
+
+def test_query_windows_use_valid_promql_units() -> None:
+    """Every [window] must be a number plus a lowercase PromQL unit, like [1m] or [30s].
+
+    PromQL units are case-sensitive: [1M] is rejected by Prometheus with a 400 error.
+    """
+    queries = [*QUERIES.values(), ERROR_RATE_QUERY]
+    windows = [w for q in queries for w in re.findall(r"\[([^\]]+)\]", q)]
+
+    assert windows  # make sure we actually found some
+    for window in windows:
+        assert re.fullmatch(r"\d+(ms|s|m|h|d|w|y)", window), f"bad window [{window}]"

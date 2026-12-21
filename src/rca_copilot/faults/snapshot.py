@@ -27,7 +27,7 @@ QUERIES = {
     "request_rate": "sum by (service_name) (rate(traces_span_metrics_calls_total[1m]))",
     "error_state": (
         "sum by (service_name) "
-        '(rate(traces_span_metrics_calls_total{status_code="STATUS_CODE_ERROR"}[1M]))'
+        '(rate(traces_span_metrics_calls_total{status_code="STATUS_CODE_ERROR"}[1m]))'
     ),
     "latency_p95_ms": (
         "histogram_quantile(0.95, "

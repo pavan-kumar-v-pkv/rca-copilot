@@ -13,6 +13,8 @@ import random
 import sys
 import time
 
+import httpx
+
 from rca_copilot.config import get_settings
 from rca_copilot.faults.flags import FLAG_FILE, reset_all
 from rca_copilot.faults.health import wait_until_calm
@@ -66,7 +68,12 @@ def main() -> None:
         time.sleep(args.cooldown * 60)
         # Save metrics now: the cool-down covered the recovery window, and the data
         # disappears at `make down`
-        save_missing_snapshots(settings.labels_path, settings.prometheus_url)
+        try:
+            save_missing_snapshots(settings.labels_path, settings.prometheus_url)
+        except httpx.HTTPError as err:
+            # A failed save must not stop an overnight run: the label is already on disk,
+            # and the next loop retries any incident that still has no metrics.json.
+            print(f"  could not save metrics: {err}")
     print("batch finished")
 
 
