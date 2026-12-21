@@ -58,7 +58,7 @@ FAULTS: dict[str, FaultSpec] = {
         # Cart reports "can't reach redis", but redis is healthy: the cart's own
         # Storage access is what fails, so the label points at cart
         FaultSpec("cartFailure", "50%", "cart", FaultType.DEPENDENCY_DOWN),
-        FaultSpec("emailMemoryLeak", "100x", "email", FaultType.MEMORY_LEAK),
+        FaultSpec("emailMemoryLeak", "1000x", "email", FaultType.MEMORY_LEAK),
         FaultSpec("paymentFailure", "50%", "payment", FaultType.SERVICE_ERROR),
         FaultSpec("productCatalogFailure", "on", "product-catalog", FaultType.SERVICE_ERROR),
     ]

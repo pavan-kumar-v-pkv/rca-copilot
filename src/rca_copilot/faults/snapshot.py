@@ -12,6 +12,7 @@ Command line (demo must be running, and the incidents must be from this session)
 
 from datetime import datetime, timedelta
 from pathlib import Path
+from statistics import median
 from typing import Any
 
 import httpx
@@ -70,7 +71,9 @@ SIGNAL_FOR_FAULT = {
 }
 # Errors are ~0 when calm, so a fixed threshold (CALM_THRESHOLD) works for them. Memory and
 # CPU are never 0, so they count as visible when the peak during the fault is at least
-# GROWTH_FACTOR times the peak before it (1.2 = 20% higher).
+# GROWTH_FACTOR times their typical (median) level before it (1.2 = 20% higher).
+# We use the median, not the peak, before the fault: email's calm memory jumped between
+# 44 and 54 MB, and once such spike should not hide a real leak.
 GROWTH_FACTOR = 1.2
 # Keep some normal time before the fault (the baseline) and after it (the recovery).
 BEFORE = timedelta(minutes=10)
@@ -141,25 +144,45 @@ def take_snapshot(label: IncidentLabel, url: str) -> MetricsSnapshot:
     )
 
 
-def peak(snapshot: MetricsSnapshot, query: str, service: str, start: float, end: float) -> float:
-    """Highest value of one saved query for `service` between two unix times.
-
-    `query` is a QUERIES key, e.g. "error_rate" or "memory_mb". Returns 0 if the service
-    has no points there (for error_rate that simply means it had no errors).
+def points_in(
+    snapshot: MetricsSnapshot, query: str, service: str, start: float, end: float
+) -> list[float]:
     """
-    points = [
+    All values of one saved query for `service` between two unix times, NaNs dropped.
+
+    `query` is a QUERIES key, e.g. "error_rate" or "memory_mb".
+    Return a plain list of numbers in time order,  e.g. [52.0, 44.0, 50.0], or [] if there are none.
+    """
+    return [
         value
         # snapshot.series[query] is a list of Series, one per service
         for series in snapshot.series.get(query, [])
         if series.labels.get("service_name") == service
         for t, value in series.values
-        if start <= t <= end and value == value  # value == value is False only for NaN
+        if start <= t <= end and value == value
     ]
-    return max(points, default=0.0)
+
+
+def peak(snapshot: MetricsSnapshot, query: str, service: str, start: float, end: float) -> float:
+    """
+    Highest value in the window (0 if none: for error_rate, no errors at all).
+    """
+    return max(points_in(snapshot, query, service, start, end), default=0.0)
+
+
+def typical(snapshot: MetricsSnapshot, query: str, service: str, start: float, end: float) -> float:
+    """
+    Median value in the window (0 if none): the usual level, ignoring one-off spikes.
+    """
+    points = points_in(snapshot, query, service, start, end)
+    return median(points) if points else 0.0
 
 
 def is_visible(fault_type: FaultType, before: float, during: float) -> bool:
-    """Did the fault's signal clearly move? (see SIGNAL_FOR_FAULT and GROWTH_FACTOR)"""
+    """Did the fault's signal clearly move? (see SIGNAL_FOR_FAULT and GROWTH_FACTOR)
+
+    `before` is the typical (median) level before the fault, `during` the peak during it.
+    """
     if SIGNAL_FOR_FAULT[fault_type] == "error_rate":
         return during > CALM_THRESHOLD
     return during > before * GROWTH_FACTOR
@@ -208,11 +231,12 @@ def save_missing_snapshots(labels_path: Path, url: str) -> None:
         signal = SIGNAL_FOR_FAULT[label.root_cause_type]  # e.g. "memory_mb" for a leak
         fault_start, fault_end = label.start.timestamp(), label.end.timestamp()
         during = peak(snapshot, signal, service, fault_start, fault_end)
-        before = peak(snapshot, signal, service, snapshot.window_start.timestamp(), fault_start)
+        window_start = snapshot.window_start.timestamp()
+        before = typical(snapshot, signal, service, window_start, fault_start)
         verdict = "VISIBLE" if is_visible(label.root_cause_type, before, during) else "not visible"
         print(
             f"{label.incident_id} {label.fault_flag:22} {service:16} {signal:15} "
-            f"before={before:.3f} during={during:.3f} -> {verdict}"
+            f"typical before={before:.3f} peak during={during:.3f} -> {verdict}"
         )
 
 

@@ -16,6 +16,7 @@ from rca_copilot.faults.snapshot import (
     load_labels,
     parse_matrix,
     peak,
+    typical,
 )
 
 # The shape Prometheus returns for a range query (trimmed to what we read).
@@ -53,6 +54,20 @@ def test_peak_uses_only_the_window_and_skips_nan() -> None:
     assert peak(snapshot, "error_rate", "payment", 0, 105) == 0.0  # before the fault: calm
     assert peak(snapshot, "error_rate", "cart", 0, 200) == 0.0  # a service with no errors
     assert peak(snapshot, "memory_mb", "payment", 0, 200) == 0.0  # a query we didn't save
+
+
+def test_typical_is_the_median_and_skips_nan() -> None:
+    snapshot = MetricsSnapshot(
+        incident_id="syn-0001",
+        window_start=datetime.fromtimestamp(0, UTC),
+        window_end=datetime.fromtimestamp(200, UTC),
+        step_s=15,
+        series={"error_rate": parse_matrix(MATRIX)},
+    )
+
+    # MATRIX holds 0, 0.1 and NaN; NaN is dropped, so the median of [0.0, 0.1] is 0.05
+    assert typical(snapshot, "error_rate", "payment", 0, 200) == 0.05
+    assert typical(snapshot, "error_rate", "cart", 0, 200) == 0.0  # no points at all
 
 
 def test_load_labels_reads_jsonl(tmp_path: Path) -> None:
