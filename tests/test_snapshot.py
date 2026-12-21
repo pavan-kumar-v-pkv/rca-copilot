@@ -4,14 +4,18 @@ import re
 from datetime import UTC, datetime
 from pathlib import Path
 
+import pytest
+
 from rca_copilot.faults.health import ERROR_RATE_QUERY, SAMPLE_INTERVAL_S
 from rca_copilot.faults.runner import FaultType, IncidentLabel
 from rca_copilot.faults.snapshot import (
     QUERIES,
+    SIGNAL_FOR_FAULT,
     MetricsSnapshot,
+    is_visible,
     load_labels,
     parse_matrix,
-    peak_errors,
+    peak,
 )
 
 # The shape Prometheus returns for a range query (trimmed to what we read).
@@ -36,7 +40,7 @@ def test_parse_matrix_converts_strings_to_numbers() -> None:
     assert series[0].values[:2] == [(100.0, 0.0), (115.0, 0.1)]
 
 
-def test_peak_errors_uses_only_the_window_and_skips_nan() -> None:
+def test_peak_uses_only_the_window_and_skips_nan() -> None:
     snapshot = MetricsSnapshot(
         incident_id="syn-0001",
         window_start=datetime.fromtimestamp(0, UTC),
@@ -45,9 +49,10 @@ def test_peak_errors_uses_only_the_window_and_skips_nan() -> None:
         series={"error_rate": parse_matrix(MATRIX)},
     )
 
-    assert peak_errors(snapshot, "payment", 110, 200) == 0.1  # the NaN at t=130 is ignored
-    assert peak_errors(snapshot, "payment", 0, 105) == 0.0  # before the fault: calm
-    assert peak_errors(snapshot, "cart", 0, 200) == 0.0  # a service with no errors at all
+    assert peak(snapshot, "error_rate", "payment", 110, 200) == 0.1  # NaN at t=130 is ignored
+    assert peak(snapshot, "error_rate", "payment", 0, 105) == 0.0  # before the fault: calm
+    assert peak(snapshot, "error_rate", "cart", 0, 200) == 0.0  # a service with no errors
+    assert peak(snapshot, "memory_mb", "payment", 0, 200) == 0.0  # a query we didn't save
 
 
 def test_load_labels_reads_jsonl(tmp_path: Path) -> None:
@@ -81,8 +86,35 @@ def test_query_windows_use_valid_promql_units() -> None:
 
 
 def test_query_names_match_what_the_code_reads() -> None:
-    """peak_errors() reads series["error_rate"]; a renamed key would crash it later."""
-    assert set(QUERIES) == {"request_rate", "error_rate", "latency_p95_ms"}
+    """SIGNAL_FOR_FAULT and peak() use these names; a renamed key would break them."""
+    assert set(QUERIES) == {
+        "request_rate",
+        "error_rate",
+        "latency_p95_ms",
+        "memory_mb",
+        "cpu_utilization",
+    }
+
+
+def test_every_fault_type_has_a_saved_signal() -> None:
+    """Each FaultType must map to a query we actually save, or the verdict would crash."""
+    assert set(SIGNAL_FOR_FAULT) == set(FaultType)
+    assert set(SIGNAL_FOR_FAULT.values()) <= set(QUERIES)
+
+
+# Each tuple is one test case: (fault type, peak before, peak during, expected verdict).
+@pytest.mark.parametrize(
+    ("fault_type", "before", "during", "expected"),
+    [
+        (FaultType.SERVICE_ERROR, 0.0, 0.1, True),  # errors above CALM_THRESHOLD (0.02)
+        (FaultType.SERVICE_ERROR, 0.0, 0.01, False),  # tiny errors: just noise
+        (FaultType.MEMORY_LEAK, 100.0, 150.0, True),  # memory grew 50%
+        (FaultType.MEMORY_LEAK, 100.0, 105.0, False),  # memory grew only 5%
+        (FaultType.CPU_SATURATION, 0.5, 2.0, True),  # CPU 4x higher
+    ],
+)
+def test_is_visible(fault_type: FaultType, before: float, during: float, expected: bool) -> None:
+    assert is_visible(fault_type, before, during) is expected
 
 
 # Seconds in one PromQL unit, e.g. "3m" -> 3 * SECONDS_PER_UNIT["m"] = 180 seconds.

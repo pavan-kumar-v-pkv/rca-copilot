@@ -24,15 +24,15 @@ from rca_copilot.faults.health import (
     RATE_WINDOW,
     SAMPLE_INTERVAL_S,
 )
-from rca_copilot.faults.runner import IncidentLabel
+from rca_copilot.faults.runner import FaultType, IncidentLabel
 
 # RED metrics per service, from the span-derived counters we explored in Prometheus.
 # Same RATE_WINDOW as health.py, so "calm" and the snapshots measure errors the same way.
 #
 # QUERIES is a dict: key = a short name we choose, value = the PromQL text to run.
 #   {"request_rate": "sum by (service_name) (rate(...[3m]))", "error_rate": "...", ...}
-# The keys become the keys of MetricsSnapshot.series, and peak_errors() reads
-# series["error_rate"], so keep these exact names (a test checks them).
+# The keys become the keys of MetricsSnapshot.series, and SIGNAL_FOR_FAULT (below) names
+# them, so keep these exact names (a test checks them).
 QUERIES = {
     # requests per second, per service
     "request_rate": (
@@ -46,7 +46,32 @@ QUERIES = {
         "sum by (service_name, le) "
         "(rate(traces_span_metrics_duration_milliseconds_bucket[" + RATE_WINDOW + "])))"
     ),
+    # Memory in use per container, in megabytes (bytes / 1048576). Memory is a level, not
+    # a counter, so no rate() is needed. Docker metrics label the container as
+    # container_name, so label_replace copies it into service_name, the same label the
+    # span queries use (the demo names each container after its service, e.g. "email").
+    "memory_mb": (
+        "sum by (service_name) (label_replace(container_memory_usage_total_bytes, "
+        '"service_name", "$1", "container_name", "(.*)")) / 1048576'
+    ),
+    # CPU use per container, as Docker reports it (a level too, so no rate()).
+    "cpu_utilization": (
+        "sum by (service_name) (label_replace(container_cpu_utilization_ratio, "
+        '"service_name", "$1", "container_name", "(.*)"))'
+    ),
 }
+# Which saved query shows each kind of fault. A dict: key = FaultType, value = a QUERIES key.
+#   e.g. SIGNAL_FOR_FAULT[FaultType.MEMORY_LEAK] == "memory_mb"
+SIGNAL_FOR_FAULT = {
+    FaultType.SERVICE_ERROR: "error_rate",
+    FaultType.DEPENDENCY_DOWN: "error_rate",
+    FaultType.MEMORY_LEAK: "memory_mb",
+    FaultType.CPU_SATURATION: "cpu_utilization",
+}
+# Errors are ~0 when calm, so a fixed threshold (CALM_THRESHOLD) works for them. Memory and
+# CPU are never 0, so they count as visible when the peak during the fault is at least
+# GROWTH_FACTOR times the peak before it (1.2 = 20% higher).
+GROWTH_FACTOR = 1.2
 # Keep some normal time before the fault (the baseline) and after it (the recovery).
 BEFORE = timedelta(minutes=10)
 AFTER = timedelta(minutes=5)
@@ -116,18 +141,28 @@ def take_snapshot(label: IncidentLabel, url: str) -> MetricsSnapshot:
     )
 
 
-def peak_errors(snapshot: MetricsSnapshot, service: str, start: float, end: float) -> float:
-    """
-    Highest error rate of `service` between two unix times (0 if it has no errors).
+def peak(snapshot: MetricsSnapshot, query: str, service: str, start: float, end: float) -> float:
+    """Highest value of one saved query for `service` between two unix times.
+
+    `query` is a QUERIES key, e.g. "error_rate" or "memory_mb". Returns 0 if the service
+    has no points there (for error_rate that simply means it had no errors).
     """
     points = [
         value
-        for series in snapshot.series["error_rate"]
+        # snapshot.series[query] is a list of Series, one per service
+        for series in snapshot.series.get(query, [])
         if series.labels.get("service_name") == service
         for t, value in series.values
-        if start <= t <= end and value == value  # value == value is False only for Nan
+        if start <= t <= end and value == value  # value == value is False only for NaN
     ]
     return max(points, default=0.0)
+
+
+def is_visible(fault_type: FaultType, before: float, during: float) -> bool:
+    """Did the fault's signal clearly move? (see SIGNAL_FOR_FAULT and GROWTH_FACTOR)"""
+    if SIGNAL_FOR_FAULT[fault_type] == "error_rate":
+        return during > CALM_THRESHOLD
+    return during > before * GROWTH_FACTOR
 
 
 def snapshot_path(incidents_dir: Path, incident_id: str) -> Path:
@@ -168,15 +203,16 @@ def save_missing_snapshots(labels_path: Path, url: str) -> None:
             continue
         path.write_text(snapshot.model_dump_json(indent=2))
 
-        # Is the fault visible? Compare the root service's errors during vs before it
+        # Is the fault visible? Compare the root service's signal during vs before it.
         service = label.root_cause_service
+        signal = SIGNAL_FOR_FAULT[label.root_cause_type]  # e.g. "memory_mb" for a leak
         fault_start, fault_end = label.start.timestamp(), label.end.timestamp()
-        during = peak_errors(snapshot, service, fault_start, fault_end)
-        before = peak_errors(snapshot, service, snapshot.window_start.timestamp(), fault_start)
-        verdict = "VISIBLE in errors" if during > CALM_THRESHOLD else "not visible in errors"
+        during = peak(snapshot, signal, service, fault_start, fault_end)
+        before = peak(snapshot, signal, service, snapshot.window_start.timestamp(), fault_start)
+        verdict = "VISIBLE" if is_visible(label.root_cause_type, before, during) else "not visible"
         print(
-            f"{label.incident_id} {label.fault_flag:22} {service:16} "
-            f"errors/s before={before:.3f} during={during:.3f} -> {verdict}"
+            f"{label.incident_id} {label.fault_flag:22} {service:16} {signal:15} "
+            f"before={before:.3f} during={during:.3f} -> {verdict}"
         )
 
 
