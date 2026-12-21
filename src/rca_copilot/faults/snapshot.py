@@ -1,0 +1,179 @@
+"""
+Save each incident's metrics to disk before the demo is stopped.
+
+The demo's Prometheus keeps its data inside its container, and `make down` delete the
+container, so every incident's metrics vanish at shutdown. This module copies the time
+series around each incident into data/incidents/<incident_id>/metrics.json, and reports
+whether the fault is actually visible in them.
+
+Command line (demo must be running, and the incidents must be from this session):
+    uv run python -m rca_copilot.faults.snapshot
+"""
+
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+import httpx
+from pydantic import BaseModel
+
+from rca_copilot.config import get_settings
+from rca_copilot.faults.health import CALM_THRESHOLD
+from rca_copilot.faults.runner import IncidentLabel
+
+# RED metrics per service, from the span-derived counters we explored in Prometheus.
+# [1m] windows (not 2m) so the curves react faster around the fault's start and end.
+QUERIES = {
+    "request_rate": "sum by (service_name) (rate(traces_span_metrics_calls_total[1m]))",
+    "error_state": (
+        "sum by (service_name) "
+        '(rate(traces_span_metrics_calls_total{status_code="STATUS_CODE_ERROR"}[1M]))'
+    ),
+    "latency_p95_ms": (
+        "histogram_quantile(0.95, "
+        "sum by (service_name, le) "
+        "(rate(traces_span_metrics_duration_milliseconds_bucket[1m])))"
+    ),
+}
+# Keep some normal time before the fault (the baseline) and after it (the recovery).
+BEFORE = timedelta(minutes=10)
+AFTER = timedelta(minutes=5)
+STEP_S = 15  # one data point every 15 seconds
+
+
+class Series(BaseModel):
+    """
+    one time series: its labels (e.g. service_name) and (unix_time, value) points.
+    """
+
+    labels: dict[str, str]
+    values: list[tuple[float, float]]
+
+
+class MetricsSnapshot(BaseModel):
+    """
+    Everything we saved for one incident's metrics.
+    """
+
+    incident_id: str
+    window_start: datetime
+    window_end: datetime
+    step_s: int
+    series: dict[str, list[Series]]  # query name -> one series per service
+
+
+def parse_matrix(response_json: dict[str, Any]) -> list[Series]:
+    """
+    Turn a Prometheus range-query response into a list of Series.
+    """
+    return [
+        Series(
+            labels={str(k): str(v) for k, v in item["metric"].items()},
+            # Prometheus sends values as strings ("0.1"); "NaN" appears when there's no data.
+            values=[(float(t), float(v)) for t, v in item["values"]],
+        )
+        for item in response_json["data"]["result"]
+    ]
+
+
+def query_range(url: str, query: str, start: datetime, end: datetime) -> list[Series]:
+    """
+    Ask Prometheus for `query` evaluated every STEP_S seconds between start and end.
+    """
+    response = httpx.get(
+        f"{url}/api/v1/query_range",
+        params={"query": query, "start": start.timestamp(), "end": end.timestamp(), "step": STEP_S},
+        timeout=30,
+    )
+    response.raise_for_status()
+    return parse_matrix(response.json())
+
+
+def take_snapshot(label: IncidentLabel, url: str) -> MetricsSnapshot:
+    """
+    Fetch every query in QUERIES for the window around one incident.
+    """
+    start, end = label.start - BEFORE, label.end + AFTER
+    return MetricsSnapshot(
+        incident_id=label.incident_id,
+        window_start=start,
+        window_end=end,
+        step_s=STEP_S,
+        series={name: query_range(url, q, start, end) for name, q in QUERIES.items()},
+    )
+
+
+def peak_errors(snapshot: MetricsSnapshot, service: str, start: float, end: float) -> float:
+    """
+    Highest error rate of `service` between two unix times (0 if it has no errors).
+    """
+    points = [
+        value
+        for series in snapshot.series["error_rate"]
+        if series.labels.get("service_name") == service
+        for t, value in series.values
+        if start <= t <= end and value == value  # value == value is False only for Nan
+    ]
+    return max(points, default=0.0)
+
+
+def snapshot_path(incidents_dir: Path, incident_id: str) -> Path:
+    """
+    Where one incident's metrics live:
+    data/incidents/<incident_id>/metrics.json
+    """
+    return incidents_dir / incident_id / "metrics.json"
+
+
+def load_labels(labels_path: Path) -> list[IncidentLabel]:
+    """
+    Read every label from the JSONL file (one IncidentLabel per line).
+    """
+    if not labels_path.exists():
+        return []
+    lines = labels_path.read_text().splitlines()
+    return [IncidentLabel.model_validate_json(line) for line in lines if line.strip()]
+
+
+def save_missing_snapshots(labels_path: Path, url: str) -> None:
+    """
+    Snapshot every labelled incident that has no metricsjson yet, and report it.
+    """
+    incidents_dir = labels_path.parent
+    for label in load_labels(labels_path):
+        path = snapshot_path(incidents_dir, label.incident_id)
+        # A marker file records "we tried, the data was already gone", so we don't retry.
+        missing_marker = path.with_name("NO_METRICS")
+        if path.exists() or missing_marker.exists():
+            continue  # already handled; never overwrite (the data may be gone now)
+
+        snapshot = take_snapshot(label, url)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if not any(snapshot.series.values()):
+            print(f"{label.incident_id}: no data left in Prometheus (demo was restarted)")
+            missing_marker.touch()
+            continue
+        path.write_text(snapshot.model_dump_json(indent=2))
+
+        # Is the fault visible? Compare the root service's errors during vs before it
+        service = label.root_cause_service
+        fault_start, fault_end = label.start.timestamp(), label.end.timestamp()
+        during = peak_errors(snapshot, service, fault_start, fault_end)
+        before = peak_errors(snapshot, service, snapshot.window_start.timestamp(), fault_start)
+        verdict = "VISIBLE in errors" if during > CALM_THRESHOLD else "not visible in errors"
+        print(
+            f"{label.incident_id} {label.fault_flag:22} {service:16} "
+            f"errors/s before={before:.3f} during={during:.3f} -> {verdict}"
+        )
+
+
+def main() -> None:
+    """
+    CLI: snapshot every incident that has no saved metrics yet.
+    """
+    settings = get_settings()
+    save_missing_snapshots(settings.labels_path, settings.prometheus_url)
+
+
+if __name__ == "__main__":
+    main()

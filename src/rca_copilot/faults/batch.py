@@ -17,6 +17,7 @@ from rca_copilot.config import get_settings
 from rca_copilot.faults.flags import FLAG_FILE, reset_all
 from rca_copilot.faults.health import wait_until_calm
 from rca_copilot.faults.runner import FAULTS, FaultSpec, run_fault
+from rca_copilot.faults.snapshot import save_missing_snapshots
 
 
 def plan_faults(count: int, seed: int) -> list[FaultSpec]:
@@ -61,9 +62,11 @@ def main() -> None:
             print(" still not calm after 15 min; skipping this incident")
             continue
         label = run_fault(spec, flag_file, settings.labels_path, args.minutes * 60)
-        print(f"    recorder {label.incident_id} ({spec.flag}); cooling down")
+        print(f"    recorded {label.incident_id} ({spec.flag}); cooling down")
         time.sleep(args.cooldown * 60)
-
+        # Save metrics now: the cool-down covered the recovery window, and the data
+        # disappears at `make down`
+        save_missing_snapshots(settings.labels_path, settings.prometheus_url)
     print("batch finished")
 
 
