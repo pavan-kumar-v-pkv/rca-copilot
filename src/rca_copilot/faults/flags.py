@@ -3,7 +3,8 @@ Turn the OTel Demo's built-in faults on and off by editing its flagd file.
 
 The demo's flagd service reads `src/flagd/demo.flagd.json` (mounted into its container)
 and reloads it when the file changes. Writing a new `defaultVariant`
-for a flag therefore switched that fault on or off within a few seconds.
+(and, for flags with a targeting rule, the rule's variant) therefore switches that
+fault on or off within a few seconds.
 
 Command line:
     uv run python -m rca_copilot.faults.flags list
@@ -48,6 +49,40 @@ def save_flags(path: Path, data: dict[str, Any]) -> None:
     path.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n")
 
 
+def targeting_rule(flag: dict[str, Any]) -> list[Any] | None:
+    """
+    The flag's targeting rule as [condition, then_variant, else_variant], or None.
+
+    Some demo flags only fire for certain requests.
+    productCatalogFailure, for example:
+        "targeting": {"if": [{"var": "product_id"}, "OLJCESPC7Z"]}, "off", "off"]}
+    reads "if product_id is OLJCESPC7Z, serve `then` ("off"), else serve `else` ("off")".
+    When a rule answers, flagd ignores defaultVariant, so setting defaultVariant alone
+    never turns such a fault on.
+    """
+
+    rule = flag.get("targeting", {}).get("if")
+    return rule if isinstance(rule, list) and len(rule) == 3 else None
+
+
+def apply_variant(flag: dict[str, Any], variant: str) -> None:
+    """
+    Make flagd serve `variant` for this flag (one flag's dict, changed in place).
+    """
+    flag["defaultVariant"] = variant
+    rule = targeting_rule(flag)
+    if rule is not None:
+        rule[1] = variant  # the 'then' slot: the matching requests (e.g. one product) fail
+
+
+def is_on(flag: dict[str, Any]) -> bool:
+    """
+    True if this flag serves anything but "off", be default or through its rule.
+    """
+    rule = targeting_rule(flag)
+    return flag["defaultVariant"] != OFF or (rule is not None and rule[1] != OFF)
+
+
 def current_variants(path: Path) -> dict[str, str]:
     """
     Map each flag name to its active variant, e.g. {"cartFailure: "off"}.
@@ -71,7 +106,7 @@ def set_flag(path: Path, flag: str, variant: str) -> str:
         raise FlagError(f"{flag} has no variant {variant!r}; choose from {sorted(variants)}")
 
     previous = str(flags[flag]["defaultVariant"])
-    flags[flag]["defaultVariant"] = variant
+    apply_variant(flags[flag], variant)
     save_flags(path, data)
     return previous
 
@@ -81,10 +116,9 @@ def reset_all(path: Path) -> list[str]:
     Turn every flaf off and return the names if the flags that were on.
     """
     data = load_flags(path)
-    changed = [name for name, flag in data["flags"].items() if flag["defaultVariant"] != OFF]
-
+    changed = [name for name, flag in data["flags"].items() if is_on(flag)]
     for name in changed:
-        data["flags"][name]["defaultVariant"] = OFF
+        apply_variant(data["flags"][name], OFF)
     if changed:  # skip the write when nothing changed, so flagd doesn't reload for nothing
         save_flags(path, data)
     return changed
