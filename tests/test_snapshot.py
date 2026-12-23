@@ -1,5 +1,6 @@
 """Tests for incident metric snapshots, using a canned Prometheus response."""
 
+import math
 import re
 from datetime import UTC, datetime
 from pathlib import Path
@@ -12,6 +13,7 @@ from rca_copilot.faults.snapshot import (
     QUERIES,
     SIGNAL_FOR_FAULT,
     MetricsSnapshot,
+    Series,
     is_visible,
     load_labels,
     parse_matrix,
@@ -149,3 +151,14 @@ def test_rate_windows_hold_at_least_two_samples() -> None:
     for number, unit in windows:
         seconds = int(number) * SECONDS_PER_UNIT[unit]
         assert seconds >= 3 * SAMPLE_INTERVAL_S, f"[{number}{unit}] is too short"
+
+
+def test_nan_survives_a_round_trip_through_json() -> None:
+    """NaN is saved as null (JSON has no NaN) and must load back as NaN, not crash."""
+    series = Series(labels={"service_name": "cart"}, values=[(0.0, math.nan), (60.0, 1.5)])
+    text = series.model_dump_json()
+    assert "null" in text  # this is what syn-0036's metrics.json contains
+
+    loaded = Series.model_validate_json(text)
+    assert math.isnan(loaded.values[0][1])
+    assert loaded.values[1] == (60.0, 1.5)

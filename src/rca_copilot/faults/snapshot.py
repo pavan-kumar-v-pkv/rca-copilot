@@ -10,13 +10,14 @@ Command line (demo must be running, and the incidents must be from this session)
     uv run python -m rca_copilot.faults.snapshot
 """
 
+import math
 from datetime import datetime, timedelta
 from pathlib import Path
 from statistics import median
-from typing import Any
+from typing import Annotated, Any
 
 import httpx
-from pydantic import BaseModel
+from pydantic import BaseModel, BeforeValidator
 
 from rca_copilot.config import get_settings
 from rca_copilot.faults.health import (
@@ -86,13 +87,24 @@ AFTER = timedelta(minutes=5)
 STEP_S = SAMPLE_INTERVAL_S
 
 
+def none_to_nan(value: Any) -> Any:
+    """Turn a JSON null back into NaN; pass every other value through unchanged."""
+    return math.nan if value is None else value
+
+
+# A float that may be NaN ("no data at this moment", e.g. p95 latency with no requests).
+# JSON has no NaN, so pydantic writes NaN as null in metrics.json. Reading the file back,
+# BeforeValidator runs none_to_nan first, so that null becomes NaN again instead of an error.
+MaybeNan = Annotated[float, BeforeValidator(none_to_nan)]
+
+
 class Series(BaseModel):
     """
     one time series: its labels (e.g. service_name) and (unix_time, value) points.
     """
 
     labels: dict[str, str]
-    values: list[tuple[float, float]]
+    values: list[tuple[float, MaybeNan]]  # (unix_time, value); value may be NaN
 
 
 class MetricsSnapshot(BaseModel):

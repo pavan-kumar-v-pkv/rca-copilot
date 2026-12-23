@@ -48,6 +48,8 @@ class Settings(BaseSettings):
     otel_demo_version: str = "3.2.0"
     # Where ground-truth labels for injected faults are appended, one JSON per line
     labels_path: Path = Path("data/incidents/labels.jsonl")
+    # Where every incident is stored in the common recorded format (ADR-0003).
+    recorded_dir: Path = Path("data/recorded")
     llm_monthly_budget_usd: float = 20.0
 
 
