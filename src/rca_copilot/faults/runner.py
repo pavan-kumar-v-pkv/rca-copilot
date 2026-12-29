@@ -35,6 +35,11 @@ class FaultType(StrEnum):
     MEMORY_LEAK = "memory_leak"
     SERVICE_ERROR = "service_error"  # the service itself returns errors
     DEPENDENCY_DOWN = "dependency_down"  # something the service relies on in unreachable
+    # Families that so far only come from the RCAEval benchmarks (we cannot inject them yet).
+    DISK_IO = "disk_io"  # heavy disk reads/writes slow the service down
+    NETWORK_DELAY = "network_delay"  # extra latency on the service's network
+    PACKET_LOSS = "packet_loss"  # a share of the service's network packets are dropped
+    SOCKET_EXHAUSTION = "socket_exhaustion"  # the service runs out of network sockets
 
 
 @dataclass(frozen=True)

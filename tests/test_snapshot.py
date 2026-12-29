@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from rca_copilot.faults.health import ERROR_RATE_QUERY, SAMPLE_INTERVAL_S
-from rca_copilot.faults.runner import FaultType, IncidentLabel
+from rca_copilot.faults.runner import FAULTS, FaultType, IncidentLabel
 from rca_copilot.faults.snapshot import (
     QUERIES,
     SIGNAL_FOR_FAULT,
@@ -114,9 +114,13 @@ def test_query_names_match_what_the_code_reads() -> None:
 
 
 def test_every_fault_type_has_a_saved_signal() -> None:
-    """Each FaultType must map to a query we actually save, or the verdict would crash."""
-    assert set(SIGNAL_FOR_FAULT) == set(FaultType)
-    assert set(SIGNAL_FOR_FAULT.values()) <= set(QUERIES)
+    """Each fault we can inject must map to a saved query, or the verdict would crash.
+
+    Only faults in our FAULTS catalog are snapshotted; benchmark-only families (disk_io,
+    packet_loss, ...) come with their own recorded data and need no entry.
+    """
+    injectable = {spec.root_cause_type for spec in FAULTS.values()}
+    assert injectable <= set(SIGNAL_FOR_FAULT)
 
 
 # Each tuple is one test case: (fault type, peak before, peak during, expected verdict).

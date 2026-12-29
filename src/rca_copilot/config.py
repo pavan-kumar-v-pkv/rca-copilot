@@ -50,6 +50,8 @@ class Settings(BaseSettings):
     labels_path: Path = Path("data/incidents/labels.jsonl")
     # Where every incident is stored in the common recorded format (ADR-0003).
     recorded_dir: Path = Path("data/recorded")
+    # Where RCAEval downloads live: cases.parquet plus one folder per case.
+    rcaeval_dir: Path = Path("data/rcaeval")
     llm_monthly_budget_usd: float = 20.0
 
 
